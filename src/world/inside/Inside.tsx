@@ -189,7 +189,7 @@ function Walk({ post }: { post: Post }) {
       </header>
 
       <aside
-        className={`inside-card card ${showCard ? '' : 'gone'}`}
+        className={`inside-card card ${showCard ? '' : 'gone'} ${section ? '' : 'cover'}`}
         ref={card}
         key={stop}
         aria-live="polite"
@@ -237,6 +237,7 @@ function Walk({ post }: { post: Post }) {
           <kbd className="l">←</kbd>
           <kbd className="d">↓</kbd>
           <kbd className="r">→</kbd>
+          {post.scene === 'ocean' && <kbd className="sp">space</kbd>}
         </div>
       )}
     </div>

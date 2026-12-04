@@ -49,6 +49,18 @@ export interface Reality {
   sitting?: () => boolean
   /** Where the way out is, at the end. */
   door?: THREE.Vector3
+  /** Fog distances that change over time (e.g. under water). */
+  fogNow?: (t: number) => [number, number]
+  /** Plays its own arrival with the camera, instead of the usual rise. */
+  ownIntro?: boolean
+  /** How fast you move here (1 = walking). */
+  speed?: number
+  /** Poses the walker after the engine has (e.g. swimming). */
+  pose?: (w: { group: THREE.Group; body: THREE.Group; tail: THREE.Mesh }, t: number, speed: number) => void
+  /** The keys held down right now. */
+  input?: (keys: ReadonlySet<string>) => void
+  /** How far down the story card you've read (0..1). */
+  read?: (p: number) => void
 }
 
 /** The room's clock, in seconds; the engine sets it every frame. Use it instead of performance.now(). */

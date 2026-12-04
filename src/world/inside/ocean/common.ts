@@ -7,7 +7,7 @@ import { ease, lambert, put } from '../blue/kit'
 
 export interface Sea {
   shade: ShadeUniforms
-  /** The hue you picked on the beach, or null until you do. */
+  /** The hue you picked, or null until you do. */
   picked: number | null
   sections: Section[]
 }
@@ -15,6 +15,37 @@ export interface Sea {
 export function makeSea(sections: Section[]): Sea {
   // Grey until you choose a shade.
   return { shade: makeShade(0.53, 0, 0.09), picked: null, sections }
+}
+
+/**
+ * The one ramp every blue in the opening sea comes from, so it never turns into a jumble: from clear
+ * turquoise over pale sand (k = 0), through cerulean, to navy where it's deepest (k = 1). It's built around
+ * your shade: picking a different blue slides the whole ramp, it doesn't add new colours.
+ */
+const RAMP: [k: number, hue: number, light: number][] = [
+  [0, -0.075, 0.32],
+  [0.25, -0.045, 0.24],
+  [0.5, -0.01, 0.18],
+  [0.75, 0.03, 0.1],
+  [1, 0.055, 0.05],
+]
+export function rampInto(k: number, out: { hue: number; light: number }) {
+  k = Math.min(1, Math.max(0, k))
+  let i = 0
+  while (i < RAMP.length - 2 && k > RAMP[i + 1][0]) i++
+  const [k0, h0, l0] = RAMP[i]
+  const [k1, h1, l1] = RAMP[i + 1]
+  const f = (k - k0) / (k1 - k0)
+  out.hue = h0 + (h1 - h0) * f
+  out.light = l0 + (l1 - l0) * f
+  return out
+}
+export const rampAt = (k: number) => rampInto(k, { hue: 0, light: 0 })
+/** A colour from the ramp, at the current shade. */
+export function seaColor(sea: Sea, k: number, sat = 0.9) {
+  const r = rampAt(k)
+  const h = sea.shade.uBase.value + r.hue
+  return new THREE.Color().setHSL(((h % 1) + 1) % 1, sat * sea.shade.uSat.value, r.light)
 }
 
 /** The ring of blues you choose from (and, once you have, the shades you didn't choose). */
@@ -26,7 +57,21 @@ export const BLUES = [0.47, 0.5, 0.53, 0.56, 0.59, 0.62, 0.66, 0.44]
  * it tilts to the light. The corners slide sideways as well as up and down, so every shape keeps changing,
  * its edges stretching and shrinking, and the changing shapes are the waves.
  */
-export function water(sea: Sea, size = 160) {
+export interface WaterOptions {
+  /** How deep the sea is at a point (metres). With it, each facet takes the blue of the depth under it. */
+  depth?: (x: number, z: number) => number
+  /** Darker patches over the reefs (0..1). */
+  reef?: (x: number, z: number) => number
+  /** Where the colour is spreading out from, and how far it has got (null = everywhere). */
+  spread?: () => { x: number; z: number; r: number } | null
+  /** How much colour there is before it spreads (0..1). */
+  before?: number
+  opacity?: number
+  /** Seen from underneath too. */
+  bothSides?: boolean
+}
+
+export function water(sea: Sea, size = 160, o: WaterOptions = {}) {
   const N = Math.round(size / 2.7)
   const cell = size / N
   const half = size / 2
@@ -57,15 +102,36 @@ export function water(sea: Sea, size = 160) {
   const points = base.length / 2
   const tri = tris.length / 3
   const jitter = Float32Array.from({ length: tri }, (_, k) => hash(k, 7.3) - 0.5)
+  // What lies under each facet, from where it sits at rest.
+  const centre = (f: number, q: number) => (base[tris[f * 3] * 2 + q] + base[tris[f * 3 + 1] * 2 + q] + base[tris[f * 3 + 2] * 2 + q]) / 3
+  const deep = o.depth ? Float32Array.from({ length: tri }, (_, f) => Math.min(1, Math.max(0, (o.depth!(centre(f, 0), centre(f, 1)) - 4) / 9))) : null
+  const reefK = o.reef ? Float32Array.from({ length: tri }, (_, f) => o.reef!(centre(f, 0), centre(f, 1))) : null
+  // Where each facet sits on the ramp never changes, so work it out once.
+  const tmpRamp = { hue: 0, light: 0 }
+  const baseHue = new Float32Array(deep ? tri : 0)
+  const baseLight = new Float32Array(deep ? tri : 0)
+  if (deep)
+    for (let f = 0; f < tri; f++) {
+      rampInto(deep[f] + (reefK ? reefK[f] * 0.18 : 0), tmpRamp)
+      baseHue[f] = tmpRamp.hue + jitter[f] * 0.015
+      baseLight[f] = tmpRamp.light * (1 + jitter[f] * 0.1)
+    }
   const P = new Float32Array(points * 3)
   const pos = new Float32Array(tri * 9)
   const col = new Float32Array(tri * 9)
   const geo = new THREE.BufferGeometry()
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3))
-  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }))
+  const opacity = o.opacity ?? 1
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, transparent: opacity < 1, opacity }))
   m.receiveShadow = true
   m.frustumCulled = false
+  if (o.bothSides) {
+    // From underneath, the surface is lit up by the sky above it.
+    const below = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, color: new THREE.Color(0.5, 0.72, 0.8), transparent: true, opacity: 0.95, fog: false }))
+    below.frustumCulled = false
+    m.add(below)
+  }
   const c = new THREE.Color()
   const sun = new THREE.Vector3(0.4, 0.85, 0.35).normalize()
   const mixHue = (a: number, b: number, k: number) => a + ((((b - a + 0.5) % 1) + 1) % 1 - 0.5) * k
@@ -84,6 +150,10 @@ export function water(sea: Sea, size = 160) {
       }
       const u = sea.shade
       const sat = 0.88 * u.uSat.value
+      const spread = o.spread?.() ?? null
+      const before = 0.88 * Math.min(u.uSat.value, o.before ?? 1)
+      const ox = m.position.x
+      const oz = m.position.z
       for (let f = 0; f < tri; f++) {
         const a = tris[f * 3] * 3
         const b = tris[f * 3 + 1] * 3
@@ -115,11 +185,31 @@ export function water(sea: Sea, size = 160) {
         nz = (nz / nl) * flip
         const h = (P[a + 1] + P[b + 1] + P[d + 1]) / 3 + 0.42 // 0 at the mean, + on crests
         const lit = nx * sun.x + ny * sun.y + nz * sun.z
-        // A blue that makes sense where it is: crests drift toward teal and light, troughs toward deep blue.
-        let hue = u.uBase.value - h * 0.16 + nx * 0.07 + jitter[f] * 0.06
-        hue = mixHue(hue, u.uDriftHue.value, u.uDrift.value * 0.8)
-        const light = Math.min(0.78, Math.max(0.14, 0.3 + h * 0.6 + (lit - 0.85) * 1.6 + jitter[f] * 0.08))
-        c.setHSL(((hue % 1) + 1) % 1, sat, light)
+        let hue: number
+        let light: number
+        let s = sat
+        if (deep) {
+          // Caribbean water is coloured by what's under it: each facet sits on the ramp by the depth under it
+          // (turquoise over sand, cerulean, navy where it drops away) and only shimmers a little around that.
+          hue = u.uBase.value + baseHue[f]
+          light = baseLight[f] * (1 + h * 0.5 + (lit - 0.85) * 0.6)
+        } else {
+          // The same ramp, by the waves: crests toward turquoise, troughs toward deep blue.
+          rampInto(0.45 - h * 0.6 + jitter[f] * 0.06, tmpRamp)
+          hue = u.uBase.value + tmpRamp.hue
+          light = tmpRamp.light * (1 + (lit - 0.85) * 0.8)
+        }
+        hue = mixHue(hue, u.uDriftHue.value, u.uDrift.value * (deep ? 0.3 : 0.6))
+        if (spread) {
+          // The colour reaches out from where it started.
+          const cx = (P[a] + P[b] + P[d]) / 3
+          const cz = (P[a + 2] + P[b + 2] + P[d + 2]) / 3
+          const dist = Math.hypot(cx + ox - spread.x, cz + oz - spread.z)
+          const k = Math.min(1, Math.max(0, (spread.r - dist) / 8))
+          s = before + (sat - before) * k
+        }
+        light = Math.min(0.75, Math.max(0.03, light))
+        c.setHSL(((hue % 1) + 1) % 1, s, light)
         for (let q = 0; q < 9; q += 3) {
           col[o + q] = c.r
           col[o + q + 1] = c.g
@@ -136,7 +226,7 @@ export function water(sea: Sea, size = 160) {
  * The shades you didn't pick, drifting through the world. When one drifts close, everything (and your scarf)
  * washes toward its shade for a moment, then eases back to yours: many shades acting on you at once.
  */
-export function drifters(parent: THREE.Object3D, sea: Sea, area: { x: number; z: number; w: number; d: number }, count = 6) {
+export function drifters(parent: THREE.Object3D, sea: Sea, area: { x: number; z: number; w: number; d: number }, count = 6, height = 1.6) {
   const list = Array.from({ length: count }, (_, k) => {
     const hue = BLUES[(k * 3) % BLUES.length] + (k % 3 === 2 ? 0.25 : 0) // a few aren't blue at all
     const mat = new THREE.MeshBasicMaterial({ color: new THREE.Color().setHSL(hue % 1, 0.8, 0.62), transparent: true, opacity: 0.9 })
@@ -153,7 +243,7 @@ export function drifters(parent: THREE.Object3D, sea: Sea, area: { x: number; z:
     let nearest = Infinity
     for (const d of list) {
       d.m.visible = show
-      d.m.position.set(area.x + Math.sin(t * d.sp + d.ox) * area.w, 1.6 + Math.sin(t * 0.7 + d.oz) * 0.5, area.z + Math.cos(t * d.sp * 0.8 + d.oz) * area.d)
+      d.m.position.set(area.x + Math.sin(t * d.sp + d.ox) * area.w, height + Math.sin(t * 0.7 + d.oz) * (height > 1 ? 0.5 : 0.12), area.z + Math.cos(t * d.sp * 0.8 + d.oz) * area.d)
       const dist = Math.hypot(d.m.position.x - me.x, d.m.position.z - me.z)
       if (show && dist < 2.2 && dist < nearest) {
         nearest = dist

@@ -94,6 +94,8 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
   const inset = { right: 0, bottom: 0, x: 0, y: 0 }
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = container
+    // A hidden or collapsed window has no size; keep the last one rather than dividing by zero.
+    if (!w || !h) return
     renderer.setSize(w, h)
     camera.aspect = w / h
     backOff = Math.min(1.7, Math.max(1, (1.3 / camera.aspect) ** 0.7))
@@ -178,7 +180,7 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
   }
   const onKey = (e: KeyboardEvent) => {
     const k = e.key.toLowerCase()
-    if (!['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) return
+    if (!['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) return
     if (e.metaKey || e.ctrlKey || e.altKey) return
     e.preventDefault()
     if (e.type === 'keydown') {
@@ -285,6 +287,7 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
 
     // ---- walking ----
     want.set(0, 0, 0)
+    r.input?.(keys)
     if (!gone && !warp) {
       if (keys.has('w') || keys.has('arrowup')) want.z -= 1
       if (keys.has('s') || keys.has('arrowdown')) want.z += 1
@@ -300,7 +303,7 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
       }
       if (want.lengthSq() > 1) want.normalize()
     }
-    vel.lerp(want.multiplyScalar(SPEED), 1 - Math.exp(-dt * 10))
+    vel.lerp(want.multiplyScalar(SPEED * (r.speed ?? 1)), 1 - Math.exp(-dt * 10))
     if (!warp) {
       pos.x += vel.x * dt
       pos.z += vel.z * dt
@@ -351,6 +354,7 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
     me.tail.rotation.x = -0.3 - Math.min(0.9, speed * 0.15)
     me.scarf.color.set(setup.scarf?.() ?? '#f2b134')
     me.group.scale.setScalar(r.walkerScale?.() ?? 1)
+    r.pose?.(me, t, speed)
     // Effects and a sky that can change as you go.
     const fx = r.fx?.()
     canvas.style.filter = fx?.deut ? `url(#${filterId})` : ''
@@ -360,6 +364,7 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
       ;(scene.background as THREE.Color).copy(sky)
       scene.fog?.color.copy(sky)
     }
+    if (r.fogNow && scene.fog instanceof THREE.Fog) [scene.fog.near, scene.fog.far] = r.fogNow(t)
 
     // ---- the guide ----
     let goal: THREE.Vector3 | null
@@ -383,19 +388,19 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
     r.camera(pos.clone().setY(Math.max(pos.y, -1)), t, cam)
     cam.pos.sub(cam.look).multiplyScalar(backOff).add(cam.look)
     const rise = ease((t - bornAt) / 2)
-    if (rise < 1) cam.pos.lerp(tmp.set(pos.x + 1.5, 1.6, pos.z + 2.5), 1 - rise)
+    if (rise < 1 && !r.ownIntro) cam.pos.lerp(tmp.set(pos.x + 1.5, 1.6, pos.z + 2.5), 1 - rise)
     if (rushAt >= 0) {
       const k = Math.min(1, (t - rushAt) / 0.9) ** 3
       const door = r.door ?? pos
       cam.pos.lerp(tmp.set(door.x + 1, 1.4, door.z), k)
       cam.look.lerp(tmp.set(door.x - 10, 1.2, door.z), k)
     }
-    if (snap) {
+    if (snap || !Number.isFinite(camera.position.x) || !Number.isFinite(look.x)) {
       camera.position.copy(cam.pos)
       look.copy(cam.look)
       snap = false
     }
-    const follow = rise < 1 || rushAt >= 0 ? 1 : 1 - Math.exp(-dt * 4)
+    const follow = (rise < 1 && !r.ownIntro) || rushAt >= 0 ? 1 : 1 - Math.exp(-dt * 4)
     camera.position.lerp(cam.pos, follow)
     look.lerp(cam.look, follow)
     camera.lookAt(look)
@@ -408,6 +413,7 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
     inset.x += (inset.right / 2 - inset.x) * Math.min(1, dt * 5)
     inset.y += (inset.bottom / 2 - inset.y) * Math.min(1, dt * 5)
     const { clientWidth: w, clientHeight: h } = container
+    if (!w || !h) return
     camera.setViewOffset(w, h, inset.x, inset.y, w, h)
 
     renderer.render(scene, camera)
@@ -416,6 +422,8 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
   // Local testing only.
   if (import.meta.env.DEV) {
     const dev = window as unknown as { __walk: (x: number, z: number) => void; __next: () => void; __step: (ms: number) => void; __state: () => object }
+    ;(dev as unknown as { __scene: THREE.Scene; __camera: THREE.Camera }).__scene = scene
+    ;(dev as unknown as { __camera: THREE.Camera }).__camera = camera
     dev.__state = () => ({ cur, focus: opts.stops[cur], pos: pos.toArray().map((v) => +v.toFixed(2)), open: openAt >= 0, goal: worlds[cur].goal(), finale, warp: !!warp, hint: worlds[cur].hint(pos)?.toArray().map((v) => +v.toFixed(2)), portal: worlds[cur].portal.toArray().map((v) => +v.toFixed(2)) })
     dev.__walk = (x, z) => pos.set(x, 0, z)
     ;(dev as unknown as { __goto: (i: number) => void }).__goto = (i) => enter(i, last / 1000)
@@ -431,7 +439,7 @@ export function createRealms(container: HTMLElement, opts: RoomOptions, setup: R
       gone = true
       if (rushAt < 0) rushAt = clock.t
     },
-    setReading: () => {},
+    setReading: (p: number) => worlds[cur].read?.(p),
     setInset: (right, bottom) => {
       inset.right = right
       inset.bottom = bottom

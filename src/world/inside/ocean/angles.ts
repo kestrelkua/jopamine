@@ -185,14 +185,17 @@ export function everyAngle(sea: Sea): Reality {
   let turnFrom = new THREE.Quaternion()
   let turnTo = new THREE.Quaternion()
   let turnAt = -10
-  const turn = () => {
+  /** Tips the cube over a quarter turn, away from the way it's pushed (snapped to a straight push). */
+  const turn = (dir: THREE.Vector3) => {
+    if (now - turnAt < 0.75) return
+    const push = Math.abs(dir.x) > Math.abs(dir.z) ? new THREE.Vector3(Math.sign(dir.x), 0, 0) : new THREE.Vector3(0, 0, Math.sign(dir.z) || -1)
+    const axis = new THREE.Vector3(0, 1, 0).cross(push)
     turnFrom = box.quaternion.clone()
-    const axis = Math.random() < 0.5 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0)
     turnTo = new THREE.Quaternion().setFromAxisAngle(axis, Math.PI / 2).multiply(turnFrom)
     turnAt = now
     tick()
   }
-  clicks.push({ obj: box, fn: turn })
+  clicks.push({ obj: box, fn: () => turn(new THREE.Vector3(0, 0, -1)) })
   const faceNormals = [
     new THREE.Vector3(1, 0, 0),
     new THREE.Vector3(-1, 0, 0),
@@ -210,6 +213,7 @@ export function everyAngle(sea: Sea): Reality {
   let now = 0
   let doneAt = -1
   const camLook = new THREE.Vector3()
+  const pushed = new THREE.Vector3()
 
   /** How big you are: smaller inside every bracket, back to normal once you're out of them. */
   const sizeAt = (z: number) => {
@@ -219,15 +223,6 @@ export function everyAngle(sea: Sea): Reality {
     return s + (1 - s) * out
   }
   let size = 1
-  /** Where the camera goes to circle the cube, and how much (0 far away, 1 close). */
-  const eyeFor = (me: THREE.Vector3) => {
-    const dir = new THREE.Vector3(me.x - box.position.x, 0, me.z - box.position.z)
-    const d = dir.length()
-    const k = Math.max(0, Math.min(1, (10 - d) / 4))
-    const pos = box.position.clone().addScaledVector(dir.normalize(), d + 7).setY(6.5)
-    return { pos, k }
-  }
-
   return {
     group: g,
     spawn: new THREE.Vector3(0, 0, 5.5),
@@ -244,18 +239,14 @@ export function everyAngle(sea: Sea): Reality {
       camLook.set(me.x * 0.9, 0.5 + 0.6 * s, me.z - 2.5 * s)
       camLook.lerp(new THREE.Vector3(0, 2.6, CUBE_Z), atCube * 0.8)
       out.look.copy(camLook)
-      // Close to the cube, the camera circles it with you: walk around it to see it from every angle.
-      const eye = eyeFor(me)
-      if (eye.k > 0) {
-        out.pos.lerp(eye.pos, eye.k)
-        out.look.lerp(box.position, eye.k)
-      }
     },
     walk: (me) => {
-      clampRect(me, -4, 4, CUBE_Z - 5.5, 6.5)
-      // Around the cube's shadow on the sand, not through it.
+      // In front of the cube and along its sides (never behind it, where it would hide you).
+      clampRect(me, -4, 4, CUBE_Z - 0.5, 6.5)
+      // Around the cube's shadow on the sand, not through it; bumping into it pushes it.
       const d = Math.hypot(me.x, me.z - CUBE_Z)
       if (d < 2.3 && d > 0) {
+        pushed.set(-me.x, 0, CUBE_Z - me.z)
         me.x = (me.x / d) * 2.3
         me.z = CUBE_Z + ((me.z - CUBE_Z) / d) * 2.3
       }
@@ -274,10 +265,12 @@ export function everyAngle(sea: Sea): Reality {
       // The cube turns when clicked, and slowly on its own; we count the faces you've seen face-on.
       const k = Math.min(1, (t - turnAt) / 0.6)
       if (k < 1) box.quaternion.slerpQuaternions(turnFrom, turnTo, ease(k))
-      else box.rotateY(dt * 0.12)
-      box.position.y = 3.2 + Math.sin(t * 0.8) * 0.15
-      // Which face is toward the camera.
-      const toMe = eyeFor(me).pos.clone().sub(box.position).normalize()
+      box.position.y = 3.2 + Math.sin(t * 0.8) * 0.15 + Math.sin(Math.PI * Math.min(1, k)) * 0.6
+      // Swim into it and it tips over, away from you, to show another face.
+      if (pushed.lengthSq() > 0) turn(pushed.normalize())
+      pushed.set(0, 0, 0)
+      // Which face is toward you (the camera stays behind you).
+      const toMe = new THREE.Vector3(0, 0.35, 1).normalize()
       let best = -1
       let bestDot = 0.8
       faceNormals.forEach((n, i) => {
@@ -287,7 +280,7 @@ export function everyAngle(sea: Sea): Reality {
           best = i
         }
       })
-      if (best >= 0 && eyeFor(me).k > 0.6 && !seen.has(best)) {
+      if (best >= 0 && k >= 1 && me.z < CUBE_Z + 9 && !seen.has(best)) {
         seen.add(best)
         pianoNote(5 + seen.size * 2)
         if (seen.size === 4) doneAt = t
@@ -295,9 +288,9 @@ export function everyAngle(sea: Sea): Reality {
     },
     goal: () => doneAt >= 0,
     timeout: 70,
-    portal: new THREE.Vector3(0, 0, CUBE_Z - 4.5),
+    portal: new THREE.Vector3(3.4, 0, CUBE_Z + 1),
     portalFacing: 0,
-    hint: (me) => (me.z > TOWN_Z - 2 ? new THREE.Vector3(0, 0, Math.max(TOWN_Z - 3, me.z - 4)) : new THREE.Vector3(Math.sin(now * 0.3) * 3.5, 0, CUBE_Z + Math.cos(now * 0.3) * 3.5)),
+    hint: (me) => (me.z > TOWN_Z - 2 ? new THREE.Vector3(0, 0, Math.max(TOWN_Z - 3, me.z - 4)) : new THREE.Vector3(0, 0, CUBE_Z + 2.4)),
     clicks,
     fx: () => ({ deut }),
     walkerScale: () => size,

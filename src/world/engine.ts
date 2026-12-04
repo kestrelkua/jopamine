@@ -559,6 +559,8 @@ export function createWorld(container: HTMLElement, opts: WorldOptions): World {
 
   const resize = () => {
     const { clientWidth: w, clientHeight: h } = container
+    // A hidden or collapsed window has no size; keep the last one rather than dividing by zero.
+    if (!w || !h) return
     renderer.setSize(w, h)
     camera.aspect = w / h
     // Pull back on narrow screens so both sides still fit, and push the fog back to match.

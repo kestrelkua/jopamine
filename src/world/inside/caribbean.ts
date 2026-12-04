@@ -4,9 +4,9 @@ import type { Section } from '../../content/types'
 import { shadeColor } from '../shade'
 import { angledEnd } from './ocean/angled'
 import { everyAngle } from './ocean/angles'
-import { beach } from './ocean/beach'
 import { makeSea, oceanPortal } from './ocean/common'
 import { lightYears } from './ocean/meteor'
+import { openSea } from './ocean/open'
 import { noStops } from './ocean/ribbon'
 import { createRealms, type RoomOptions } from './realms'
 
@@ -23,7 +23,7 @@ export function createCaribbean(container: HTMLElement, opts: RoomOptions, secti
       if (focus === 'meteor') return lightYears(sea)
       if (focus === 'ribbon') return noStops(sea, sections[i])
       if (focus === 'angled') return angledEnd(sea)
-      return beach(sea)
+      return openSea(sea)
     },
     home: null,
     portal: () => oceanPortal(sea),

@@ -75,7 +75,7 @@
   transform: translateX(-50%);
   display: grid;
   grid-template-columns: repeat(3, 34px);
-  grid-template-rows: repeat(2, 34px);
+  grid-auto-rows: 34px;
   gap: 5px;
   pointer-events: none;
   animation: world-keys-in 1.2s 1.5s ease both;
@@ -101,6 +101,10 @@
 }
 .world-keys .r {
   grid-area: 2 / 3;
+}
+.world-keys .sp {
+  grid-area: 3 / 1 / 4 / 4;
+  font-size: 12px;
 }
 @keyframes world-keys-in {
   from {

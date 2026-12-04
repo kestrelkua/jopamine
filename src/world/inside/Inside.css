@@ -167,6 +167,15 @@
 }
 
 /* Some parts of a story are written into the world instead of on a card. */
+/* Before the story starts, the card is only as tall as the title. */
+.inside-card.cover {
+  bottom: auto;
+}
+@media (max-width: 819px) {
+  .inside-card.cover {
+    bottom: 10px;
+  }
+}
 .inside-card.gone {
   opacity: 0;
   transform: translateY(20px);
